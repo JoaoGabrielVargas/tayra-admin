@@ -47,6 +47,19 @@ export default function Dashboard() {
   const ocupadas = ocasData.filter(o => o.status === 'ocupada').length;
   const taxaOcupacao = Math.round((ocupadas / 6) * 100);
 
+  const campingAtiva = ativas.find(r => r.espacoId === 'camping');
+  const campingCliente = clientes.find(c => c.id === campingAtiva?.clienteId);
+  const campingInfo = {
+    status: (campingAtiva?.status === 'checkin' ? 'ocupada' : campingAtiva?.status === 'confirmada' ? 'reservada' : 'disponivel') as StatusOca,
+    clienteNome: campingCliente ? `${campingCliente.nome} (${campingAtiva?.numHospedes} pax)` : undefined,
+  };
+
+  const eventoAtivo = ativas.find(r => r.espacoId === 'evento');
+  const eventoInfo = {
+    status: (eventoAtivo?.status === 'checkin' ? 'ocupada' : eventoAtivo?.status === 'confirmada' ? 'reservada' : 'disponivel') as StatusOca,
+    detalhe: eventoAtivo ? `Reserva ativa até ${formatDate(eventoAtivo.dataSaida)}` : 'Disponível para eventos',
+  };
+
   // Clima via open-meteo (Minas Gerais como padrão)
   useEffect(() => {
     fetch('https://api.open-meteo.com/v1/forecast?latitude=-19.9&longitude=-44.0&current=temperature_2m,weathercode&timezone=America/Sao_Paulo')
@@ -149,7 +162,10 @@ export default function Dashboard() {
             </div>
             <OcaMap
               ocas={ocasData}
+              campingInfo={campingInfo}
+              eventoInfo={eventoInfo}
               onOcaClick={(id) => navigate(`/reservas?oca=${id}`)}
+              onEspacoClick={(espacoId) => navigate(espacoId === 'evento' ? '/eventos' : `/reservas?oca=${espacoId}`)}
             />
           </Card>
         </div>

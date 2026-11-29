@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import type { StatusOca } from '../../types';
+import vistaAerea from '../../assets/vista-aerea.jpeg';
+import type { EspacoId, StatusOca } from '../../types';
 import { formatCurrency } from '../../utils/formatters';
 
-interface OcaInfo {
+export interface OcaInfo {
   id: number;
   status: StatusOca;
   capacidade: number;
@@ -11,178 +12,387 @@ interface OcaInfo {
   checkOut?: string;
 }
 
+export interface EspacoExtraInfo {
+  status: StatusOca;
+  clienteNome?: string;
+  detalhe?: string;
+}
+
 interface OcaMapProps {
   ocas: OcaInfo[];
   onOcaClick?: (id: number) => void;
+  onEspacoClick?: (espacoId: EspacoId) => void;
+  campingInfo?: EspacoExtraInfo;
+  eventoInfo?: EspacoExtraInfo;
   selected?: number | null;
 }
 
-const STATUS_FILL: Record<StatusOca, { fill: string; stroke: string; glow: string }> = {
-  disponivel: { fill: '#4A7C5F', stroke: '#2D5240', glow: '#4A7C5F40' },
-  ocupada:    { fill: '#C87D55', stroke: '#A05C3B', glow: '#C87D5540' },
-  reservada:  { fill: '#E8A93A', stroke: '#D4960A', glow: '#E8A93A40' },
-  manutencao: { fill: '#8A6B56', stroke: '#6B5240', glow: '#8A6B5640' },
+type CategoriaMarco = 'camping' | 'evento' | 'estrutura' | 'lazer';
+
+interface MarcoMapa {
+  numero: number;
+  nome: string;
+  categoria: CategoriaMarco;
+  x: number;
+  y: number;
+  descricao: string;
+  espacoId?: EspacoId;
+}
+
+const STATUS_FILL: Record<StatusOca, { fill: string; stroke: string; glow: string; label: string }> = {
+  disponivel: { fill: '#4A7C5F', stroke: '#F7F5F0', glow: '#4A7C5F55', label: 'Disponível' },
+  ocupada:    { fill: '#C87D55', stroke: '#F7F5F0', glow: '#C87D5555', label: 'Ocupada' },
+  reservada:  { fill: '#E8A93A', stroke: '#1C3028', glow: '#E8A93A55', label: 'Reservada' },
+  manutencao: { fill: '#8A6B56', stroke: '#F7F5F0', glow: '#8A6B5655', label: 'Manutenção' },
 };
 
-// Posições fixas das 6 ocas no SVG (600x420)
-const OCA_POSITIONS = [
-  { id: 1, cx: 130, cy: 120 },
-  { id: 2, cx: 300, cy: 90  },
-  { id: 3, cx: 470, cy: 120 },
-  { id: 4, cx: 130, cy: 290 },
-  { id: 5, cx: 300, cy: 320 },
-  { id: 6, cx: 470, cy: 290 },
+// Coordenadas das ocas na imagem; a numeração segue da direita para a esquerda.
+const OCA_POSITIONS: Array<{ id: number; x: number; y: number }> = [
+  { id: 6, x: 664, y: 369 },
+  { id: 5, x: 673, y: 391 },
+  { id: 4, x: 687, y: 411 },
+  { id: 3, x: 704, y: 421 },
+  { id: 2, x: 724, y: 421 },
+  { id: 1, x: 744, y: 421 },
 ];
 
-// Árvores decorativas (cx, cy, r)
-const TREES = [
-  [55,55,22],[190,65,18],[380,55,20],[520,75,16],[75,200,19],[540,200,17],
-  [200,200,15],[400,195,16],[55,360,20],[540,360,18],[185,370,14],[415,370,15],
+// Todos os demais marcos de vista-aerea-marcos.jpeg (excluindo 10 - Banheiros)
+const MARCOS_MAPA: MarcoMapa[] = [
+  { numero: 1, nome: 'Portaria', categoria: 'estrutura', x: 755, y: 72, descricao: 'Entrada principal — Estrada do Mirante' },
+  { numero: 3, nome: 'Camping', categoria: 'camping', x: 668, y: 275, descricao: 'Área de barracas na mata (R$ 60/pessoa)', espacoId: 'camping' },
+  { numero: 4, nome: 'Opy', categoria: 'estrutura', x: 790, y: 488, descricao: 'Espaço de convivência e práticas' },
+  { numero: 5, nome: 'Sala Imyra', categoria: 'evento', x: 854, y: 522, descricao: 'Salão principal para vivências e encontros', espacoId: 'evento' },
+  { numero: 6, nome: 'Redário', categoria: 'lazer', x: 793, y: 518, descricao: 'Área de descanso com redes' },
+  { numero: 7, nome: 'Terraço Panorâmico', categoria: 'lazer', x: 796, y: 558, descricao: 'Mirante para contemplação da mata' },
+  { numero: 8, nome: 'Ipy Ecobar', categoria: 'estrutura', x: 832, y: 505, descricao: 'Bar, bebidas e alimentação' },
+  { numero: 9, nome: 'Bazar da Saudade', categoria: 'estrutura', x: 829, y: 558, descricao: 'Loja e artesanato local' },
+  // Marco 10 (Banheiros) omitido intencionalmente (não requer reserva)
+  { numero: 11, nome: 'Espaço Curumim', categoria: 'lazer', x: 932, y: 525, descricao: 'Área infantil e recreação' },
+  { numero: 12, nome: 'Praça da Maromba', categoria: 'lazer', x: 980, y: 622, descricao: 'Gramado aberto e atividades ao ar livre' },
+  { numero: 13, nome: 'Chalé', categoria: 'estrutura', x: 1192, y: 560, descricao: 'Acomodação / apoio na mata' },
+  { numero: 14, nome: 'Círculo do Fogo', categoria: 'lazer', x: 1024, y: 738, descricao: 'Fogueira para encontros noturnos' },
+  { numero: 15, nome: 'Platô de Eventos 1', categoria: 'evento', x: 1100, y: 780, descricao: 'Área aberta para cerimônias e eventos', espacoId: 'evento' },
+  { numero: 16, nome: 'Platô de Eventos 2', categoria: 'evento', x: 1095, y: 695, descricao: 'Platô principal para casamentos e festas', espacoId: 'evento' },
+  { numero: 17, nome: 'Templo do Bambu', categoria: 'evento', x: 1218, y: 765, descricao: 'Espaço imersivo cercado por bambuzal', espacoId: 'evento' },
+  { numero: 18, nome: 'Residência', categoria: 'estrutura', x: 1232, y: 538, descricao: 'Casa sede / administração' },
+  { numero: 19, nome: 'Tenda da Ilha', categoria: 'lazer', x: 506, y: 770, descricao: 'Tenda terapêutica na ilha' },
+  { numero: 20, nome: 'Pirâmide', categoria: 'lazer', x: 475, y: 745, descricao: 'Estrutura piramidal de meditação' },
+  { numero: 21, nome: 'Deck', categoria: 'lazer', x: 505, y: 725, descricao: 'Deck de madeira na ilha' },
+  { numero: 22, nome: 'Percurso de Kneipp', categoria: 'lazer', x: 575, y: 755, descricao: 'Trilha sensorial terapêutica' },
+  { numero: 23, nome: 'Base de Apoio', categoria: 'estrutura', x: 555, y: 785, descricao: 'Suporte operacional da ilha' },
+  { numero: 24, nome: 'Mina de Argila', categoria: 'lazer', x: 525, y: 745, descricao: 'Argiloterapia natural' },
+  { numero: 25, nome: 'Banheiras de Imersão', categoria: 'lazer', x: 550, y: 765, descricao: 'Banhos de imersão ao ar livre' },
 ];
 
-export function OcaMap({ ocas, onOcaClick, selected }: OcaMapProps) {
-  const [tooltip, setTooltip] = useState<{ id: number; x: number; y: number } | null>(null);
+type TooltipTarget =
+  | { kind: 'oca'; id: number; x: number; y: number }
+  | { kind: 'marco'; marco: MarcoMapa };
 
-  const getOca = (id: number) => ocas.find(o => o.id === id);
+export function OcaMap({
+  ocas,
+  onOcaClick,
+  onEspacoClick,
+  campingInfo,
+  eventoInfo,
+  selected,
+}: OcaMapProps) {
+  const [tooltip, setTooltip] = useState<TooltipTarget | null>(null);
+  const [mostrarTodosMarcos, setMostrarTodosMarcos] = useState(true);
+
+  const getOca = (id: number) => ocas.find((o) => o.id === id);
+
+  const marcosVisiveis = mostrarTodosMarcos
+    ? MARCOS_MAPA
+    : MARCOS_MAPA.filter((m) => m.categoria === 'camping' || m.categoria === 'evento');
+
+  const handleMarcoClick = (marco: MarcoMapa) => {
+    if (marco.espacoId && onEspacoClick) {
+      onEspacoClick(marco.espacoId);
+      return;
+    }
+    setTooltip((prev) =>
+      prev?.kind === 'marco' && prev.marco.numero === marco.numero ? null : { kind: 'marco', marco }
+    );
+  };
 
   return (
-    <div className="relative w-full">
-      <svg
-        viewBox="0 0 600 420"
-        className="w-full rounded-organic-lg"
-        style={{ background: 'linear-gradient(160deg, #EAF3EE 0%, #D1E5DA 60%, #C4AFA0 100%)' }}
-      >
-        {/* Grid de fundo orgânico */}
-        <defs>
-          <pattern id="grid" width="30" height="30" patternUnits="userSpaceOnUse">
-            <path d="M 30 0 L 0 0 0 30" fill="none" stroke="#A8C9B540" strokeWidth="0.5"/>
-          </pattern>
-          <filter id="glow">
-            <feGaussianBlur stdDeviation="3" result="blur"/>
-            <feComposite in="SourceGraphic" in2="blur" operator="over"/>
-          </filter>
-        </defs>
-        <rect width="600" height="420" fill="url(#grid)" />
+    <div className="relative w-full space-y-3">
+      {/* Filtro discreto de camadas */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex p-0.5 rounded-organic bg-linho-200/80 border border-linho-300 text-[11px]">
+          <button
+            type="button"
+            onClick={() => setMostrarTodosMarcos(true)}
+            className={`px-2.5 py-1 rounded-[9px] font-medium transition-colors ${
+              mostrarTodosMarcos ? 'bg-mata-800 text-white shadow-organic-sm' : 'text-cedro-600 hover:text-mata-900'
+            }`}
+          >
+            Todos os marcos
+          </button>
+          <button
+            type="button"
+            onClick={() => setMostrarTodosMarcos(false)}
+            className={`px-2.5 py-1 rounded-[9px] font-medium transition-colors ${
+              !mostrarTodosMarcos ? 'bg-mata-800 text-white shadow-organic-sm' : 'text-cedro-600 hover:text-mata-900'
+            }`}
+          >
+            Só reservas
+          </button>
+        </div>
+        <span className="text-[11px] text-cedro-500">
+          Ocas 1–6 e pontos do parque (passe ou toque para detalhes)
+        </span>
+      </div>
 
-        {/* Área central — Espaço Evento */}
-        <rect x="230" y="175" width="140" height="90" rx="12" ry="12"
-          fill="#8A6B56" fillOpacity="0.85" stroke="#6B5240" strokeWidth="1.5" />
-        <text x="300" y="213" textAnchor="middle" fill="white" fontSize="10" fontWeight="600" fontFamily="Inter">Espaço</text>
-        <text x="300" y="227" textAnchor="middle" fill="white" fontSize="10" fontWeight="600" fontFamily="Inter">Eventos</text>
-        <text x="300" y="244" textAnchor="middle" fill="#E0C8B8" fontSize="8" fontFamily="Inter">até 200 pax</text>
+      {/* Enquadramento cobre todas as áreas marcadas e mantém os pontos legíveis */}
+      <div className="relative w-full overflow-hidden rounded-organic-lg border border-linho-300 shadow-organic-sm bg-mata-950 aspect-[6/5]">
+        <svg
+          viewBox="450 40 800 770"
+          className="w-full h-full block select-none object-cover"
+          onClick={() => setTooltip(null)}
+        >
+          <image
+            href={vistaAerea}
+            x="0"
+            y="0"
+            width="1600"
+            height="880"
+            preserveAspectRatio="xMidYMid meet"
+          />
 
-        {/* Área Camping */}
-        <rect x="22" y="345" width="80" height="55" rx="10" ry="10"
-          fill="#5E9474" fillOpacity="0.85" stroke="#4A7C5F" strokeWidth="1.5" />
-        <text x="62" y="368" textAnchor="middle" fill="white" fontSize="9" fontWeight="600" fontFamily="Inter">Camping</text>
-        <text x="62" y="382" textAnchor="middle" fill="#D1E5DA" fontSize="8" fontFamily="Inter">área livre</text>
+          {/* Demais marcos do parque visíveis na área */}
+          {marcosVisiveis.map((marco) => {
+            const isCamping = marco.categoria === 'camping';
+            const isEvento = marco.categoria === 'evento';
 
-        {/* Trilhas — caminhos curvos */}
-        {OCA_POSITIONS.map(pos => (
-          <line key={`trail-${pos.id}`} x1={pos.cx} y1={pos.cy} x2={300} y2={220}
-            stroke="#8A6B5650" strokeWidth="2" strokeDasharray="6 4" />
-        ))}
-        {/* Camping trail */}
-        <line x1="102" y1="373" x2="230" y2="220" stroke="#8A6B5540" strokeWidth="2" strokeDasharray="6 4" />
+            const campingStatus = campingInfo?.status || 'disponivel';
+            const eventoStatus = eventoInfo?.status || 'disponivel';
 
-        {/* Árvores decorativas */}
-        {TREES.map(([cx, cy, r], i) => (
-          <g key={`tree-${i}`}>
-            <circle cx={cx} cy={cy+5} r={r*0.4} fill="#8A6B5660" />
-            <circle cx={cx} cy={cy} r={r} fill="#4A7C5F" fillOpacity="0.75" />
-            <circle cx={cx-3} cy={cy-5} r={r*0.7} fill="#2D5240" fillOpacity="0.8" />
-          </g>
-        ))}
+            let fill = '#F7F5F0';
+            let stroke = '#1C3028';
+            let textColor = '#1C3028';
+            let radius = 9;
 
-        {/* Ocas */}
-        {OCA_POSITIONS.map(({ id, cx, cy }) => {
-          const oca = getOca(id);
-          const status: StatusOca = oca?.status || 'disponivel';
-          const { fill, stroke, glow } = STATUS_FILL[status];
-          const isSelected = selected === id;
+            if (isCamping) {
+              const cfg = STATUS_FILL[campingStatus];
+              fill = cfg.fill;
+              stroke = cfg.stroke;
+              textColor = campingStatus === 'reservada' ? '#1C3028' : '#FFFFFF';
+              radius = 11;
+            } else if (isEvento) {
+              fill = eventoStatus === 'ocupada' || eventoStatus === 'reservada' ? '#C87D55' : '#2D5240';
+              stroke = '#F7F5F0';
+              textColor = '#FFFFFF';
+              radius = 10;
+            }
 
-          return (
-            <g
-              key={id}
-              className={onOcaClick ? 'cursor-pointer' : ''}
-              onClick={() => onOcaClick?.(id)}
-              onMouseEnter={() => setTooltip({ id, x: cx, y: cy })}
-              onMouseLeave={() => setTooltip(null)}
-              style={{ transition: 'all 0.2s ease' }}
-            >
-              {/* Glow / seleção */}
-              {(isSelected) && (
-                <circle cx={cx} cy={cy} r={34} fill={fill} fillOpacity="0.25" />
-              )}
-              {/* Halo de status */}
-              <circle cx={cx} cy={cy} r={28} fill={glow} />
+            const isHovered = tooltip?.kind === 'marco' && tooltip.marco.numero === marco.numero;
 
-              {/* Corpo da oca (hexagonal via círculo) */}
-              <circle cx={cx} cy={cy} r={22} fill={fill} stroke={stroke} strokeWidth="2"
-                style={{ filter: isSelected ? 'brightness(1.1)' : undefined }} />
-
-              {/* Número */}
-              <text x={cx} y={cy+5} textAnchor="middle"
-                fill="white" fontSize="14" fontWeight="700" fontFamily="Inter, sans-serif">
-                {id}
-              </text>
-
-              {/* Label */}
-              <text x={cx} y={cy+40} textAnchor="middle"
-                fill="#2C3531" fontSize="9" fontWeight="500" fontFamily="Inter, sans-serif">
-                Oca {id}
-              </text>
-            </g>
-          );
-        })}
-
-        {/* Tooltip */}
-        {tooltip && (() => {
-          const oca = getOca(tooltip.id);
-          if (!oca) return null;
-          const boxW = 172;
-          const boxH = oca.checkOut ? 72 : 58;
-          const tx = Math.max(10, Math.min(600 - boxW - 10, tooltip.x > 380 ? tooltip.x - boxW + 10 : tooltip.x - 15));
-          const ty = Math.max(10, Math.min(420 - boxH - 10, tooltip.y > 280 ? tooltip.y - boxH - 16 : tooltip.y + 34));
-          const statusText = oca.status === 'ocupada'
-            ? (oca.clienteNome || 'Ocupada')
-            : oca.status === 'reservada'
-              ? 'Reservada'
-              : oca.status === 'manutencao'
-                ? 'Manutenção'
-                : 'Disponível';
-          const statusClipped = statusText.length > 22 ? statusText.slice(0, 21) + '…' : statusText;
-          return (
-            <g className="pointer-events-none">
-              <rect x={tx} y={ty} width={boxW} height={boxH} rx="8" ry="8"
-                fill="white" stroke="#A8C9B5" strokeWidth="1" style={{ filter: 'drop-shadow(0 4px 8px #1C302820)' }} />
-              <text x={tx+10} y={ty+17} fontSize="10" fontWeight="700" fill="#1C3028" fontFamily="Inter">Oca {oca.id}</text>
-              <text x={tx+10} y={ty+31} fontSize="9" fill="#736B60" fontFamily="Inter">
-                {statusClipped}
-              </text>
-              <text x={tx+10} y={ty+45} fontSize="8.5" fill="#736B60" fontFamily="Inter">
-                {oca.capacidade} hósp. · {formatCurrency(oca.precoPorNoite)}/noite
-              </text>
-              {oca.checkOut && (
-                <text x={tx+10} y={ty+59} fontSize="8.5" fill="#C87D55" fontFamily="Inter">
-                  Saída: {oca.checkOut}
+            return (
+              <g
+                key={`marco-${marco.numero}`}
+                className="cursor-pointer"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleMarcoClick(marco);
+                }}
+                onMouseEnter={() => setTooltip({ kind: 'marco', marco })}
+                onMouseLeave={() => setTooltip(null)}
+              >
+                {isCamping && (
+                  <circle cx={marco.x} cy={marco.y} r={14} fill={STATUS_FILL[campingStatus].glow} />
+                )}
+                {isHovered && (
+                  <circle cx={marco.x} cy={marco.y} r={radius + 4} fill="#E8A93A" fillOpacity="0.4" />
+                )}
+                <circle
+                  cx={marco.x}
+                  cy={marco.y}
+                  r={radius}
+                  fill={fill}
+                  stroke={stroke}
+                  strokeWidth={isCamping || isEvento ? 1.5 : 1.2}
+                  style={{ filter: 'drop-shadow(0 1px 3px rgba(13,30,22,0.55))' }}
+                />
+                <text
+                  x={marco.x}
+                  y={marco.y + (isCamping ? 3 : 2.5)}
+                  textAnchor="middle"
+                  fill={textColor}
+                  fontSize={isCamping ? '10' : isEvento ? '9' : '8.5'}
+                  fontWeight="700"
+                  fontFamily="Inter, sans-serif"
+                >
+                  {isCamping ? 'C' : marco.numero}
                 </text>
-              )}
-            </g>
-          );
-        })()}
-      </svg>
+              </g>
+            );
+          })}
 
-      {/* Legenda */}
-      <div className="flex flex-wrap gap-3 mt-3 justify-center">
-        {(Object.entries(STATUS_FILL) as [StatusOca, typeof STATUS_FILL[StatusOca]][]).map(([s, { fill }]) => (
-          <div key={s} className="flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded-full inline-block" style={{ background: fill }} />
-            <span className="text-xs text-cedro-500 capitalize">{
-              s==='disponivel'?'Disponível':s==='ocupada'?'Ocupada':s==='reservada'?'Reservada':'Manutenção'
-            }</span>
-          </div>
-        ))}
+          {/* As 6 Ocas numeradas (com fontes maiores e marcadores destacados para boa legibilidade no zoom) */}
+          {OCA_POSITIONS.map(({ id, x, y }) => {
+            const oca = getOca(id);
+            const status: StatusOca = oca?.status || 'disponivel';
+            const { fill, stroke, glow } = STATUS_FILL[status];
+            const isSelected = selected === id;
+            const isHovered = tooltip?.kind === 'oca' && tooltip.id === id;
+
+            return (
+              <g
+                key={`oca-${id}`}
+                className={onOcaClick ? 'cursor-pointer' : ''}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOcaClick?.(id);
+                }}
+                onMouseEnter={() => setTooltip({ kind: 'oca', id, x, y })}
+                onMouseLeave={() => setTooltip(null)}
+              >
+                {(isSelected || isHovered) && (
+                  <circle cx={x} cy={y} r={14} fill="#E8A93A" fillOpacity="0.45" />
+                )}
+                <circle cx={x} cy={y} r={9} fill={glow} />
+                <circle
+                  cx={x}
+                  cy={y}
+                  r={8.5}
+                  fill={fill}
+                  stroke={stroke}
+                  strokeWidth="1.5"
+                  style={{ filter: 'drop-shadow(0 1px 4px rgba(13,30,22,0.65))' }}
+                />
+                <text
+                  x={x}
+                  y={y + 2.4}
+                  textAnchor="middle"
+                  fill={status === 'reservada' ? '#1C3028' : '#FFFFFF'}
+                  fontSize="9.5"
+                  fontWeight="800"
+                  fontFamily="Inter, sans-serif"
+                >
+                  {id}
+                </text>
+              </g>
+            );
+          })}
+
+          {/* Tooltip SVG dinâmico */}
+          {tooltip && (() => {
+            if (tooltip.kind === 'oca') {
+              const oca = getOca(tooltip.id);
+              if (!oca) return null;
+              const boxW = 300;
+              const boxH = oca.checkOut ? 118 : 96;
+              const tx = Math.max(20, Math.min(1600 - boxW - 20, tooltip.x > 1100 ? tooltip.x - boxW - 22 : tooltip.x + 24));
+              const ty = Math.max(20, Math.min(880 - boxH - 20, tooltip.y > 680 ? tooltip.y - boxH - 18 : tooltip.y - 20));
+              const statusText =
+                oca.status === 'ocupada'
+                  ? oca.clienteNome || 'Ocupada'
+                  : STATUS_FILL[oca.status].label;
+              const clipped = statusText.length > 26 ? statusText.slice(0, 25) + '…' : statusText;
+
+              return (
+                <g className="pointer-events-none">
+                  <rect
+                    x={tx}
+                    y={ty}
+                    width={boxW}
+                    height={boxH}
+                    rx="14"
+                    fill="#FDFCFA"
+                    stroke="#A8C9B5"
+                    strokeWidth="2"
+                    style={{ filter: 'drop-shadow(0 8px 20px rgba(28,48,40,0.28))' }}
+                  />
+                  <text x={tx + 18} y={ty + 30} fontSize="20" fontWeight="700" fill="#1C3028" fontFamily="Fraunces, Georgia, serif">
+                    Oca {oca.id}
+                  </text>
+                  <text x={tx + 18} y={ty + 54} fontSize="16" fontWeight="600" fill="#4A7C5F" fontFamily="Inter, sans-serif">
+                    {clipped}
+                  </text>
+                  <text x={tx + 18} y={ty + 78} fontSize="15" fill="#6B5240" fontFamily="Inter, sans-serif">
+                    {oca.capacidade} hósp. · {formatCurrency(oca.precoPorNoite)}/noite
+                  </text>
+                  {oca.checkOut && (
+                    <text x={tx + 18} y={ty + 102} fontSize="15" fontWeight="600" fill="#C87D55" fontFamily="Inter, sans-serif">
+                      Saída: {oca.checkOut}
+                    </text>
+                  )}
+                </g>
+              );
+            }
+
+            const { marco } = tooltip;
+            const boxW = 340;
+            const extraInfo =
+              marco.categoria === 'camping'
+                ? campingInfo?.clienteNome || STATUS_FILL[campingInfo?.status || 'disponivel'].label
+                : marco.categoria === 'evento'
+                  ? eventoInfo?.detalhe || STATUS_FILL[eventoInfo?.status || 'disponivel'].label
+                  : marco.descricao;
+            const boxH = 88;
+            const tx = Math.max(20, Math.min(1600 - boxW - 20, marco.x > 1100 ? marco.x - boxW - 22 : marco.x + 24));
+            const ty = Math.max(20, Math.min(880 - boxH - 20, marco.y > 680 ? marco.y - boxH - 18 : marco.y - 20));
+            const sub = extraInfo.length > 36 ? extraInfo.slice(0, 35) + '…' : extraInfo;
+
+            return (
+              <g className="pointer-events-none">
+                <rect
+                  x={tx}
+                  y={ty}
+                  width={boxW}
+                  height={boxH}
+                  rx="14"
+                  fill="#FDFCFA"
+                  stroke="#A8C9B5"
+                  strokeWidth="2"
+                  style={{ filter: 'drop-shadow(0 8px 20px rgba(28,48,40,0.28))' }}
+                />
+                <text x={tx + 18} y={ty + 32} fontSize="19" fontWeight="700" fill="#1C3028" fontFamily="Fraunces, Georgia, serif">
+                  {marco.numero}. {marco.nome}
+                </text>
+                <text x={tx + 18} y={ty + 62} fontSize="15" fill="#6B5240" fontFamily="Inter, sans-serif">
+                  {sub}
+                </text>
+              </g>
+            );
+          })()}
+        </svg>
+      </div>
+
+      {/* Atalhos rápidos das Ocas (facilita toque no celular) + Legenda */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+        <div className="flex flex-wrap gap-1.5">
+          {ocas.map((oca) => {
+            const { fill } = STATUS_FILL[oca.status];
+            return (
+              <button
+                key={`pill-oca-${oca.id}`}
+                type="button"
+                onClick={() => onOcaClick?.(oca.id)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-organic-full bg-white border border-linho-200 hover:border-mata-400 text-xs font-medium text-mata-900 transition-colors"
+              >
+                <span className="w-2.5 h-2.5 rounded-full" style={{ background: fill }} />
+                Oca {oca.id}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap gap-3">
+          {(Object.entries(STATUS_FILL) as [StatusOca, typeof STATUS_FILL[StatusOca]][]).map(([s, { fill, label }]) => (
+            <div key={s} className="flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ background: fill }} />
+              <span className="text-xs text-cedro-500">{label}</span>
+            </div>
+          ))}
+          {mostrarTodosMarcos && (
+            <div className="flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full inline-block bg-linho-50 border border-mata-900" />
+              <span className="text-xs text-cedro-500">Marcos</span>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
