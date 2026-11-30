@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import vistaAerea from '../../assets/vista-aerea.jpeg';
 import type { EspacoId, StatusOca } from '../../types';
 import { formatCurrency } from '../../utils/formatters';
@@ -45,6 +46,25 @@ const STATUS_FILL: Record<StatusOca, { fill: string; stroke: string; glow: strin
   reservada:  { fill: '#E8A93A', stroke: '#1C3028', glow: '#E8A93A55', label: 'Reservada' },
   manutencao: { fill: '#8A6B56', stroke: '#F7F5F0', glow: '#8A6B5655', label: 'Manutenção' },
 };
+
+const MAP_VIEWBOX = { x: 450, y: 40, width: 800, height: 770 };
+const MAX_ZOOM = 4;
+
+interface MapViewport {
+  zoom: number;
+  x: number;
+  y: number;
+}
+
+interface MapDrag {
+  pointerId: number;
+  startClientX: number;
+  startClientY: number;
+  startX: number;
+  startY: number;
+  unitsPerPixel: number;
+  moved: boolean;
+}
 
 // Coordenadas das ocas na imagem; a numeração segue da direita para a esquerda.
 const OCA_POSITIONS: Array<{ id: number; x: number; y: number }> = [
@@ -98,6 +118,105 @@ export function OcaMap({
 }: OcaMapProps) {
   const [tooltip, setTooltip] = useState<TooltipTarget | null>(null);
   const [mostrarTodosMarcos, setMostrarTodosMarcos] = useState(true);
+  const [viewport, setViewport] = useState<MapViewport>({ ...MAP_VIEWBOX, zoom: 1 });
+  const [dragging, setDragging] = useState(false);
+  const viewportRef = useRef(viewport);
+  const zoomFrameRef = useRef<number | null>(null);
+  const dragRef = useRef<MapDrag | null>(null);
+  const suppressMapClickRef = useRef(false);
+  const mapSvgRef = useRef<SVGSVGElement | null>(null);
+  const updateZoomRef = useRef<(nextZoom: number, focus?: { x: number; y: number }) => void>(() => {});
+
+  const viewBoxWidth = MAP_VIEWBOX.width / viewport.zoom;
+  const viewBoxHeight = MAP_VIEWBOX.height / viewport.zoom;
+  const tooltipScale = 1 / viewport.zoom;
+
+  const applyViewport = (nextViewport: MapViewport) => {
+    viewportRef.current = nextViewport;
+    setViewport(nextViewport);
+  };
+
+  const animateViewport = (target: MapViewport) => {
+    if (zoomFrameRef.current !== null) cancelAnimationFrame(zoomFrameRef.current);
+
+    const start = viewportRef.current;
+    const startWidth = MAP_VIEWBOX.width / start.zoom;
+    const targetWidth = MAP_VIEWBOX.width / target.zoom;
+    const startedAt = performance.now();
+    const duration = 200;
+
+    const step = (now: number) => {
+      const progress = Math.min((now - startedAt) / duration, 1);
+      const eased = 1 - (1 - progress) ** 3;
+      const width = startWidth + (targetWidth - startWidth) * eased;
+      applyViewport({
+        zoom: MAP_VIEWBOX.width / width,
+        x: start.x + (target.x - start.x) * eased,
+        y: start.y + (target.y - start.y) * eased,
+      });
+
+      if (progress < 1) {
+        zoomFrameRef.current = requestAnimationFrame(step);
+      } else {
+        zoomFrameRef.current = null;
+      }
+    };
+
+    zoomFrameRef.current = requestAnimationFrame(step);
+  };
+
+  useEffect(() => () => {
+    if (zoomFrameRef.current !== null) cancelAnimationFrame(zoomFrameRef.current);
+  }, []);
+
+  const updateZoom = (nextZoom: number, focus?: { x: number; y: number }) => {
+    const boundedZoom = Math.max(1, Math.min(MAX_ZOOM, nextZoom));
+    const current = viewportRef.current;
+    if (boundedZoom === current.zoom) return;
+    if (boundedZoom === 1) {
+      animateViewport({ ...MAP_VIEWBOX, zoom: 1 });
+      return;
+    }
+
+    const currentWidth = MAP_VIEWBOX.width / current.zoom;
+    const currentHeight = MAP_VIEWBOX.height / current.zoom;
+    const focusX = focus?.x ?? current.x + currentWidth / 2;
+    const focusY = focus?.y ?? current.y + currentHeight / 2;
+    const targetWidth = MAP_VIEWBOX.width / boundedZoom;
+    const targetHeight = MAP_VIEWBOX.height / boundedZoom;
+    animateViewport({
+      zoom: boundedZoom,
+      x: focusX - targetWidth / 2,
+      y: focusY - targetHeight / 2,
+    });
+  };
+
+  useEffect(() => {
+    updateZoomRef.current = updateZoom;
+  });
+
+  useEffect(() => {
+    const svg = mapSvgRef.current;
+    if (!svg) return;
+
+    const handleWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      if (event.deltaY === 0) return;
+
+      const current = viewportRef.current;
+      const screenMatrix = svg.getScreenCTM();
+      if (!screenMatrix) return;
+
+      const pointer = svg.createSVGPoint();
+      pointer.x = event.clientX;
+      pointer.y = event.clientY;
+      const focus = pointer.matrixTransform(screenMatrix.inverse());
+      updateZoomRef.current(current.zoom * Math.exp(-event.deltaY * 0.0012), focus);
+    };
+
+    svg.addEventListener('wheel', handleWheel, { passive: false });
+    return () => svg.removeEventListener('wheel', handleWheel);
+  }, []);
 
   const getOca = (id: number) => ocas.find((o) => o.id === id);
 
@@ -113,6 +232,29 @@ export function OcaMap({
     setTooltip((prev) =>
       prev?.kind === 'marco' && prev.marco.numero === marco.numero ? null : { kind: 'marco', marco }
     );
+  };
+
+  const getTooltipPosition = (pointX: number, pointY: number, width: number, height: number) => {
+    const zoom = viewport.zoom;
+    const tooltipWidth = width / zoom;
+    const tooltipHeight = height / zoom;
+    const padding = 24 / zoom;
+    const gap = 22 / zoom;
+    const minX = viewport.x + padding;
+    const minY = viewport.y + padding;
+    const maxX = viewport.x + viewBoxWidth - tooltipWidth - padding;
+    const maxY = viewport.y + viewBoxHeight - tooltipHeight - padding;
+    const preferredX = pointX > viewport.x + viewBoxWidth / 2
+      ? pointX - tooltipWidth - gap
+      : pointX + gap;
+    const preferredY = pointY > viewport.y + viewBoxHeight / 2
+      ? pointY - tooltipHeight - gap
+      : pointY + gap;
+
+    return {
+      x: Math.max(minX, Math.min(maxX, preferredX)),
+      y: Math.max(minY, Math.min(maxY, preferredY)),
+    };
   };
 
   return (
@@ -140,15 +282,118 @@ export function OcaMap({
           </button>
         </div>
         <span className="text-[11px] text-cedro-500">
-          Ocas 1–6 e pontos do parque (passe ou toque para detalhes)
+          Roda ou controles para zoom; arraste para mover
         </span>
       </div>
 
       {/* Enquadramento cobre todas as áreas marcadas e mantém os pontos legíveis */}
       <div className="relative w-full overflow-hidden rounded-organic-lg border border-linho-300 shadow-organic-sm bg-mata-950 aspect-[6/5]">
+        <div className="absolute right-3 top-3 z-10 flex flex-col overflow-hidden rounded-organic border border-linho-300 bg-white/95 shadow-organic-sm">
+          <button
+            type="button"
+            aria-label="Aumentar zoom do mapa"
+            title="Aumentar zoom"
+            disabled={viewport.zoom >= MAX_ZOOM}
+            onClick={() => updateZoom(viewportRef.current.zoom * 1.25)}
+            className="flex h-9 w-9 items-center justify-center text-mata-800 transition-colors hover:bg-mata-50 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <ZoomIn size={18} />
+          </button>
+          <span className="border-y border-linho-200 py-1 text-center text-[10px] font-medium tabular-nums text-cedro-600">
+            {Math.round(viewport.zoom * 100)}%
+          </span>
+          <button
+            type="button"
+            aria-label="Diminuir zoom do mapa"
+            title="Diminuir zoom"
+            disabled={viewport.zoom <= 1}
+            onClick={() => updateZoom(viewportRef.current.zoom / 1.25)}
+            className="flex h-9 w-9 items-center justify-center text-mata-800 transition-colors hover:bg-mata-50 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <ZoomOut size={18} />
+          </button>
+          <button
+            type="button"
+            aria-label="Restaurar zoom do mapa"
+            title="Restaurar zoom"
+            disabled={viewport.zoom === 1}
+            onClick={() => updateZoom(1)}
+            className="flex h-9 w-9 items-center justify-center border-t border-linho-200 text-mata-800 transition-colors hover:bg-mata-50 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <RotateCcw size={15} />
+          </button>
+        </div>
         <svg
-          viewBox="450 40 800 770"
-          className="w-full h-full block select-none object-cover"
+          ref={mapSvgRef}
+          viewBox={`${viewport.x} ${viewport.y} ${viewBoxWidth} ${viewBoxHeight}`}
+          preserveAspectRatio="xMidYMid meet"
+          tabIndex={0}
+          aria-label="Mapa interativo. Use a roda do mouse para aproximar e arraste para mover."
+          className={`w-full h-full block select-none touch-none outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ambar-400 ${
+            viewport.zoom > 1 ? (dragging ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-default'
+          }`}
+          onPointerDown={(event) => {
+            event.currentTarget.focus();
+            if (event.button !== 0) return;
+            if (zoomFrameRef.current !== null) {
+              cancelAnimationFrame(zoomFrameRef.current);
+              zoomFrameRef.current = null;
+            }
+
+            const currentViewport = viewportRef.current;
+            if (currentViewport.zoom <= 1) return;
+
+            const rect = event.currentTarget.getBoundingClientRect();
+            dragRef.current = {
+              pointerId: event.pointerId,
+              startClientX: event.clientX,
+              startClientY: event.clientY,
+              startX: currentViewport.x,
+              startY: currentViewport.y,
+              unitsPerPixel: Math.max(viewBoxWidth / rect.width, viewBoxHeight / rect.height),
+              moved: false,
+            };
+            if (event.target === event.currentTarget) {
+              event.currentTarget.setPointerCapture(event.pointerId);
+            }
+          }}
+          onPointerMove={(event) => {
+            const drag = dragRef.current;
+            if (!drag || drag.pointerId !== event.pointerId) return;
+
+            const deltaX = event.clientX - drag.startClientX;
+            const deltaY = event.clientY - drag.startClientY;
+            if (!drag.moved && Math.hypot(deltaX, deltaY) < 3) return;
+
+            drag.moved = true;
+            if (!event.currentTarget.hasPointerCapture(event.pointerId)) {
+              event.currentTarget.setPointerCapture(event.pointerId);
+            }
+            setDragging(true);
+            applyViewport({
+              ...viewportRef.current,
+              x: drag.startX - deltaX * drag.unitsPerPixel,
+              y: drag.startY - deltaY * drag.unitsPerPixel,
+            });
+          }}
+          onPointerUp={(event) => {
+            const drag = dragRef.current;
+            if (drag?.pointerId !== event.pointerId) return;
+            suppressMapClickRef.current = drag.moved;
+            dragRef.current = null;
+            setDragging(false);
+          }}
+          onPointerCancel={(event) => {
+            if (dragRef.current?.pointerId !== event.pointerId) return;
+            dragRef.current = null;
+            setDragging(false);
+          }}
+          onClickCapture={(event) => {
+            if (!suppressMapClickRef.current) return;
+            suppressMapClickRef.current = false;
+            event.preventDefault();
+            event.stopPropagation();
+          }}
           onClick={() => setTooltip(null)}
         >
           <image
@@ -283,8 +528,7 @@ export function OcaMap({
               if (!oca) return null;
               const boxW = 300;
               const boxH = oca.checkOut ? 118 : 96;
-              const tx = Math.max(20, Math.min(1600 - boxW - 20, tooltip.x > 1100 ? tooltip.x - boxW - 22 : tooltip.x + 24));
-              const ty = Math.max(20, Math.min(880 - boxH - 20, tooltip.y > 680 ? tooltip.y - boxH - 18 : tooltip.y - 20));
+              const { x: tx, y: ty } = getTooltipPosition(tooltip.x, tooltip.y, boxW, boxH);
               const statusText =
                 oca.status === 'ocupada'
                   ? oca.clienteNome || 'Ocupada'
@@ -292,7 +536,10 @@ export function OcaMap({
               const clipped = statusText.length > 26 ? statusText.slice(0, 25) + '…' : statusText;
 
               return (
-                <g className="pointer-events-none">
+                <g
+                  className="pointer-events-none"
+                  transform={`translate(${tx} ${ty}) scale(${tooltipScale}) translate(${-tx} ${-ty})`}
+                >
                   <rect
                     x={tx}
                     y={ty}
@@ -331,12 +578,14 @@ export function OcaMap({
                   ? eventoInfo?.detalhe || STATUS_FILL[eventoInfo?.status || 'disponivel'].label
                   : marco.descricao;
             const boxH = 88;
-            const tx = Math.max(20, Math.min(1600 - boxW - 20, marco.x > 1100 ? marco.x - boxW - 22 : marco.x + 24));
-            const ty = Math.max(20, Math.min(880 - boxH - 20, marco.y > 680 ? marco.y - boxH - 18 : marco.y - 20));
+            const { x: tx, y: ty } = getTooltipPosition(marco.x, marco.y, boxW, boxH);
             const sub = extraInfo.length > 36 ? extraInfo.slice(0, 35) + '…' : extraInfo;
 
             return (
-              <g className="pointer-events-none">
+              <g
+                className="pointer-events-none"
+                transform={`translate(${tx} ${ty}) scale(${tooltipScale}) translate(${-tx} ${-ty})`}
+              >
                 <rect
                   x={tx}
                   y={ty}
